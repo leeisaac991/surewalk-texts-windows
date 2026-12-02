@@ -317,11 +317,21 @@ function scanRides_(tx, rides, wait) {
         logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Cancelled in the sheet' + (r.reason ? ': ' + r.reason : '') });
       }
       if (r.state === 'dup' && !['duplicate', 'cancelled'].includes(rec.state)) { rec.before = rec.state; rec.state = 'duplicate'; rec.note = 'Marked duplicate in the sheet'; }
-      // The red mark was taken off again: back to what it was (Confirmed if they said YES meanwhile).
-      if (r.state === 'open' && rec.state === 'duplicate' && rec.note === 'Marked duplicate in the sheet' && !r.dupOf) {
-        rec.state = rec.saidYes ? 'confirmed' : rec.before || 'texted';
+      if (r.state === 'dup') rec.sawRed = true; // however it got red (sheet, panel, dashboard, or this app)
+      // The red mark was taken off again: not a duplicate. Back to what it was (Confirmed if they said YES meanwhile);
+      // never texted yet: it gets its confirmation now, like any new ride.
+      if (r.state === 'open' && rec.state === 'duplicate' && (rec.sawRed || rec.note === 'Marked duplicate in the sheet' && !r.dupOf)) {
+        const texted = rec.saidYes || rec.textedAt || ['texted', 'confirmed', 'queued', 'asking'].includes(rec.before);
+        const neverLooked = !texted && !rec.before; // duplicate from the moment it was seen: never got the new-ride check
+        rec.state = rec.saidYes ? 'confirmed' : texted ? (rec.before && rec.before !== 'ready' ? rec.before : 'texted') : rec.before || 'ready';
         if (rec.state === 'confirmed' && !rec.confirmedAt) rec.confirmedAt = rec.lastInAt;
-        rec.note = '';
+        rec.note = rec.state === 'ready' ? 'Not a duplicate — not texted yet' : '';
+        delete rec.sawRed; delete rec.before;
+        logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Not a duplicate (red taken off in the sheet)' });
+        if (neverLooked && rec.state === 'ready' && auto && r.phone10 && !(optOut && optOut.has(r.phone10)) && !handled_(r) && now - r.tsMs <= FRESH_MIN * 60e3) {
+          firstText_(tx, r, rec, wait);
+          if (rec.state !== 'ready') rec.note = '';
+        }
       }
       if (r.state === 'picked') rec.picked = true;
       // Texted and waiting for their reply, then a dispatcher assigned a crew: resolved — Call Time = the assign time.
