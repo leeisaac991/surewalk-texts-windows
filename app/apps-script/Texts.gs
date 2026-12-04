@@ -40,7 +40,8 @@ const TEMPLATE_DEFAULTS = {
   // 👥 Added to the end of "you're confirmed" when other riders asked for a ride around the same time (no one is named):
   groupAsk: "Riding with friends who also requested a SURE Walk ride? Reply with their first names (or NO if it's just you) and we'll try to put you in the same car, but we can't promise it.",
   groupHint: "Going with friends? Text us their first names and we'll try to put you in the same car, but we can't promise it.",
-  groupJoined: "Got it. Please be aware we may not be able to put your group in the same car because of driver availability. However, we will try our best to get you and {names} in the same vehicle.",
+  // (user, 2026-12-04: riders read "Got it" as a promise and insisted on riding together — lead with the warning)
+  groupJoined: "Please be aware: we may not be able to put your group in the same car because of driver availability. We'll try our best to get you and {names} in the same vehicle, but it isn't guaranteed.",
   poll_q1: "📋 SURE Walk (1/3)\nSURE Walk would love your input on shaping the future of our rides! Help us plan future features with 3 quick questions:\n\nHow would you like us to confirm your ride?\n1 • Text message\n2 • Phone call with ETA\n3 • Other (text us your own idea!)\n\n👉 Reply 1, 2, or text your idea (or SKIP)",
   poll_q2: "📋 SURE Walk (2/3)\n\nIn the future, would you like to request rides directly by texting this number?\n\n👉 Reply YES, NO, or MAYBE (or SKIP)",
   poll_q3: "📋 SURE Walk (3/3)\n\nAny other ideas you'd love to see SURE Walk try in the future?\n\n👉 Reply with your thoughts (or SKIP)",
@@ -86,8 +87,14 @@ const CANCEL_NOTICES = [
 CANCEL_NOTICES.forEach(c => { TEMPLATE_DEFAULTS[c.key] = c.text; TEMPLATE_LABELS[c.key] = 'Cancel + text: ' + c.label; });
 const NOREPLY_MIN_DEFAULT = 10;
 
+// Old default wordings: a saved copy that still says exactly this (Settings saves every message) gets the new default.
+const OLD_TEMPLATE_DEFAULTS = {
+  groupJoined: ["Got it. Please be aware we may not be able to put your group in the same car because of driver availability. However, we will try our best to get you and {names} in the same vehicle."],
+};
 function templates_() {
-  return Object.assign({}, TEMPLATE_DEFAULTS, JSON.parse(SP_().getProperty('TX_TEMPLATES') || '{}'));
+  const saved = JSON.parse(SP_().getProperty('TX_TEMPLATES') || '{}');
+  Object.keys(OLD_TEMPLATE_DEFAULTS).forEach(k => { if (OLD_TEMPLATE_DEFAULTS[k].includes(saved[k])) delete saved[k]; });
+  return Object.assign({}, TEMPLATE_DEFAULTS, saved);
 }
 // {first} {pickup} {dropoff} {eta} {row}
 function fill_(tpl, ride, eta, more) { // more: extra fill-ins, e.g. { which: 'pickup', place: 'Jester West' }
