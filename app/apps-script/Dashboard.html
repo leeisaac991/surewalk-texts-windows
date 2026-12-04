@@ -724,6 +724,7 @@
           ${x.rideId || x.phone ? `<button onclick='openFlag(${js(x.id)})'>Open</button>` : ''}
           ${r && ['cx_offcampus', 'cx_dropoffonly'].includes(r.invalid) ? placeBtns(r.pickup, 'pickup', x.kind) : ''}
           ${r && r.invalid ? `<button class="primary" onclick='cancelText(${js(x.rideId)}, ${js(r.invalid)}, ${js(x.id)})'>Review cancel text</button>` : ''}
+          ${r && r.invalid && r.sheetState === 'open' && r.phone10 && r.state !== 'optedout' ? `<button class="plain" onclick='textAnyway(${js(x.rideId)})' title="It's fine after all: no cancel text, send the confirmation">It's fine — send confirmation</button>` : ''}
           ${r && r.drop && /^(Unfamiliar drop-off|Not a valid drop-off)$/.test(x.kind) ? dropBtns(r) : ''}
           <button class="ok" title="Mark handled" aria-label="Mark handled" onclick='act("markHandled", ${js(x.id)})'>✓</button></span></div>`; }).join('')}</div>` : '';
     f.forEach(x => shownFlags.add(x.id));
@@ -904,7 +905,8 @@
             : `? <b>${esc(r.dropoffName)}</b> isn't on the drop-off list${r.textedAt ? '' : ', so they haven\'t been texted yet'}. Is it a residence (dorm, apartment, house) or a campus building? ✓ Valid sends the confirmation.`} Your answer is remembered for next time.</span>${dropBtns(r)}</div>` : ''}
         ${r && r.invalid === 'cx_notres' ? `<div class="drop-box bad"><span>Wrong call? Mark the drop-off valid to text them the confirmation instead.</span>${dropBtns(r)}</div>` : ''}
         ${r && r.invalid ? `<div class="invalid-box"><span>⚠ <b>Invalid ride:</b> ${esc((state.cancelNotices.find(c => c.key === r.invalid) || {}).label || r.note)}. The cancel text is ready — review it, then approve to cancel the ride and send it.</span>
-          <button class="primary" onclick='cancelText(${js(r.id)}, ${js(r.invalid)})'>Review cancel text</button></div>` : ''}
+          <span style="display:inline-flex;gap:6px;flex-wrap:wrap"><button class="primary" onclick='cancelText(${js(r.id)}, ${js(r.invalid)})'>Review cancel text</button>
+          ${r.sheetState === 'open' && r.phone10 && r.state !== 'optedout' ? `<button class="plain" onclick='textAnyway(${js(r.id)})' ${working.has('confirm:' + r.id) ? 'disabled' : ''} title="It's fine after all: no cancel text, send the confirmation">${working.has('confirm:' + r.id) ? 'Sending…' : 'It\'s fine — send confirmation'}</button>` : ''}</span></div>` : ''}
         <div class="cv-act">${r ? `${canConfirm(r) ? `<button class="primary" onclick='textRide(${js(r.id)})' ${working.has('confirm:' + r.id) ? 'disabled' : ''} title="Text them the confirmation (REPLY YES…) now">${working.has('confirm:' + r.id) ? 'Sending…' : r.textedAt ? 'Resend confirmation' : 'Send confirmation'}</button>` : ''}
           ${r.sheetState === 'open' && r.phone10 ? `<button class="danger" onclick='cancelText(${js(r.id)})' title="Pick a reason, review the text, then cancel the ride and send it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Cancel</button>` : ''}
           ${r.sheetState === 'open' ? `<button class="plain" onclick='dupQuiet(${js(r.id)})' title="Marks the row red (duplicate). No text is sent."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>Duplicate</button>` : ''}
@@ -971,6 +973,13 @@
   // Not for riders who already said YES, cancelled / duplicate rides, STOP, or while a text to them is going out.
   function canConfirm(r) {
     return !!r && r.sheetState === 'open' && !!r.phone10 && !r.invalid && !['confirmed', 'cancelled', 'duplicate', 'optedout', 'queued', 'asking'].includes(r.state);
+  }
+  // An invalid ride the dispatcher says is fine (user, 2026-12-04): no cancel text, the confirmation instead.
+  async function textAnyway(id) {
+    const r = rideById(id);
+    if (!r || working.has('confirm:' + id)) return;
+    if (!(await ask(`Send ${r.first} the confirmation anyway? The ride stays as it is in the sheet and comes off Needs a look.`, 'Send confirmation'))) return;
+    await once('confirm:' + id, () => act('textRide', id)).then(() => toast(`Confirmation queued for ${r.first}`), () => {});
   }
   async function textRide(id) {
     const r = rideById(id);

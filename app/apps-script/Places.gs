@@ -445,7 +445,7 @@ function offCampusPickup_(pickup) {
 let CAMPUS_PHRASES_ = null;
 const SHORT_OK_ = new Set(['bsom', 'pcl', 'sac', 'sjc', 'j1', 'j2', 'ua9', 'fac', 'gdc', 'eer', 'wcp', 'sjh', 'rlm', 'pma', 'ecj', 'glt', 'kin', 'utc', 'mai', 'unb', 'cma', 'hrc', 'lbj',
   'brg', 'ccg', 'ecg', 'gug', 'hcg', 'mag', 'rhg', 'sag', 'sjg', 'swg', 'trg', 'tsg', 'dhg', 'dkr', 'ksc',
-  'nhb', 'gea']); // reports 2026-11-20 / 12-03: "Intersection of NHB and welcj", "GEA door facing Dean Keaton"
+  'nhb', 'gea', 'etc']); // reports 2026-12-04: "ETC back lot"; earlier 2026-11-20 / 12-03: "Intersection of NHB and welcj", "GEA door facing Dean Keaton"
 function mentionsCampusPlace_(text) {
   if (!CAMPUS_PHRASES_) {
     CAMPUS_PHRASES_ = [];

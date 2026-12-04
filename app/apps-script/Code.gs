@@ -150,6 +150,16 @@ function textRide(rideId) {
     const r = rideFor_(rideId);
     if (optOuts_().includes(r.phone10)) throw new Error(`${r.first} replied STOP — not texting them.`);
     const rec = tx.rides[r.id] || (tx.rides[r.id] = { row: r.row, first: r.first, phone10: r.phone10 });
+    // An invalid ride (off-campus / drop-off-only pickup, drop-off marked not valid, before 7 PM) the dispatcher says is
+    // fine (user, 2026-12-04): drop the cancel text and its Needs a look flags, then send the confirmation.
+    if (rec.invalid || (rec.state === 'flagged' && !rec.textedAt)) {
+      const was = rec.note || rec.invalid || 'flagged';
+      delete rec.invalid; rec.override = true;
+      if (rec.drop === 'invalid' || rec.drop === 'unknown') rec.drop = 'ok';
+      tx.flags.filter(f => f.rideId === r.id && !f.done).forEach(f => { f.done = true; });
+      rec.state = 'ready'; rec.note = 'Sent anyway by a dispatcher (was: ' + was + ')';
+      logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Confirmation sent anyway (was: ' + was + ')' });
+    }
     firstText_(tx, r, rec, tonightRides_().wait); // just "Moody"? asks which one first
   });
 }
