@@ -905,7 +905,7 @@
         ${r && r.invalid === 'cx_notres' ? `<div class="drop-box bad"><span>Wrong call? Mark the drop-off valid to text them the confirmation instead.</span>${dropBtns(r)}</div>` : ''}
         ${r && r.invalid ? `<div class="invalid-box"><span>⚠ <b>Invalid ride:</b> ${esc((state.cancelNotices.find(c => c.key === r.invalid) || {}).label || r.note)}. The cancel text is ready — review it, then approve to cancel the ride and send it.</span>
           <button class="primary" onclick='cancelText(${js(r.id)}, ${js(r.invalid)})'>Review cancel text</button></div>` : ''}
-        <div class="cv-act">${r ? `${['ready', 'flagged'].includes(r.state) && !r.textedAt && r.sheetState === 'open' && r.phone10 && !r.invalid ? `<button class="primary" onclick='textRide(${js(r.id)})' ${working.has('confirm:' + r.id) ? 'disabled' : ''}>${working.has('confirm:' + r.id) ? 'Sending…' : 'Send confirmation'}</button>` : ''}
+        <div class="cv-act">${r ? `${canConfirm(r) ? `<button class="primary" onclick='textRide(${js(r.id)})' ${working.has('confirm:' + r.id) ? 'disabled' : ''} title="Text them the confirmation (REPLY YES…) now">${working.has('confirm:' + r.id) ? 'Sending…' : r.textedAt ? 'Resend confirmation' : 'Send confirmation'}</button>` : ''}
           ${r.sheetState === 'open' && r.phone10 ? `<button class="danger" onclick='cancelText(${js(r.id)})' title="Pick a reason, review the text, then cancel the ride and send it"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Cancel</button>` : ''}
           ${r.sheetState === 'open' ? `<button class="plain" onclick='dupQuiet(${js(r.id)})' title="Marks the row red (duplicate). No text is sent."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>Duplicate</button>` : ''}
           ${r.sheetState === 'open' && r.ada ? `<button class="plain" onclick='notAda(${js(r.id)})' title="They don't need ADA after all: sets ADA to No in the sheet. No text is sent.">♿ Not ADA</button>` : ''}` : ''}</div></div>
@@ -966,10 +966,16 @@
     working.add(key); lastConvoSig = ''; renderConvo();
     try { return await fn(); } finally { working.delete(key); lastConvoSig = ''; renderConvo(); }
   }
+  // Send confirmation by hand (user, 2026-12-03: "why is there no way to click and send it?"): any open ride with a
+  // phone — not only "Not texted" ones (skipped "—", too old when first seen, crew assigned) — and Resend once texted.
+  // Not for riders who already said YES, cancelled / duplicate rides, STOP, or while a text to them is going out.
+  function canConfirm(r) {
+    return !!r && r.sheetState === 'open' && !!r.phone10 && !r.invalid && !['confirmed', 'cancelled', 'duplicate', 'optedout', 'queued', 'asking'].includes(r.state);
+  }
   async function textRide(id) {
     const r = rideById(id);
     if (working.has('confirm:' + id)) return;
-    if (r.state === 'texted' && !(await ask(`Send ${r.first} the confirmation again?`, 'Resend'))) return;
+    if (r.textedAt && !(await ask(`Send ${r.first} the confirmation again?`, 'Resend'))) return;
     await once('confirm:' + id, () => act('textRide', id)).then(() => toast(`Confirmation queued for ${r.first}`), () => {});
   }
   // Cancel + text: pick a reason → its text appears (edit it if you like) → confirm cancels the ride and sends it.

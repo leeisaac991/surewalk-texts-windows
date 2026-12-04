@@ -444,7 +444,8 @@ function offCampusPickup_(pickup) {
 // "greg gym next to jester", "benches infront of pcl", "between fac and ut tower": the text names an On place.
 let CAMPUS_PHRASES_ = null;
 const SHORT_OK_ = new Set(['bsom', 'pcl', 'sac', 'sjc', 'j1', 'j2', 'ua9', 'fac', 'gdc', 'eer', 'wcp', 'sjh', 'rlm', 'pma', 'ecj', 'glt', 'kin', 'utc', 'mai', 'unb', 'cma', 'hrc', 'lbj',
-  'brg', 'ccg', 'ecg', 'gug', 'hcg', 'mag', 'rhg', 'sag', 'sjg', 'swg', 'trg', 'tsg', 'dhg', 'dkr', 'ksc']);
+  'brg', 'ccg', 'ecg', 'gug', 'hcg', 'mag', 'rhg', 'sag', 'sjg', 'swg', 'trg', 'tsg', 'dhg', 'dkr', 'ksc',
+  'nhb', 'gea']); // reports 2026-11-20 / 12-03: "Intersection of NHB and welcj", "GEA door facing Dean Keaton"
 function mentionsCampusPlace_(text) {
   if (!CAMPUS_PHRASES_) {
     CAMPUS_PHRASES_ = [];
@@ -616,6 +617,7 @@ function dropoffStatus_(text, decisions) {
   if (!t) return '';
   const key = placeKey_(t), d = (decisions || dropDecisions_())[key];
   if (d) return d.ok ? 'ok' : 'invalid';
+  if (BAD_DROPOFFS.has(key)) return 'invalid';
   if (canonPlace_(t) || ZONE_OF[key] || SAFE_DROPOFFS.has(key) || SAFE_DROPOFFS.has(placeNorm_(dropNote_(t) || t))) return 'ok';
   if (partZone_(t) || /\b78712\b/.test(t) || mentionsCampusPlace_(t) || nameZone_(t)) return 'ok';
   const bare = dropNote_(t);
@@ -690,4 +692,8 @@ const SAFE_DROPOFFS = new Set([
   "villasin26th", "villasof26th", "villasofsangabriel", "villason22nd", "villason24", "villasonsangabriel", "villassangabriel",
   "vintage", "vintage2212", "vintagewest", "waterfordcondominiums", "waterfordcondos", "waterlootowers", "westat9",
   "whitakercourts", "whitakertenniscourts", "womensfederation", "wranglerhouse", "wranglers", "yugowaterloo2400setonave", "zta",
+  // dispatcher reports (✓ Valid drop-off), 2026-11-19 / 12-03
+  "22nd", "cavenclark", "sanpedrooaks",
 ]);
+// Dispatcher reports (✗ Not valid drop-off): not a residence or campus building.
+const BAD_DROPOFFS = new Set(["whataburger"]);
