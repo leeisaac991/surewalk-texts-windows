@@ -111,8 +111,20 @@ function etaMinutes_(wait, ride) {
   const ahead = wait.line.filter(o => !ride || (o.id !== ride.id && o.tsMs < ride.tsMs)).length;
   return Math.max(ETA_MIN, Math.min(90, ETA_A + ETA_B * ahead / Math.sqrt(Math.max(wait.rate || 0, 0.1))));
 }
-function etaText_(wait, ride) {
+// What's LEFT of a rider's wait (user, 2026-12-03: someone 25 min in was quoted the same as a new request).
+// etaMinutes_ is a whole wait from the request (that's what it was fitted on), so take off what they've already
+// waited — but never less than it takes to get through the riders still ahead of them (+5 min to reach them).
+// For a new request (just texted) this changes nothing. Reasoned, not fitted: check it in the ETA log.
+function etaLeft_(wait, ride) {
   const m = etaMinutes_(wait, ride);
+  if (m == null || !ride || !ride.tsMs) return m;
+  const waited = Math.max(0, (Date.now() - ride.tsMs) / 60e3);
+  const ahead = wait.line.filter(o => o.id !== ride.id && o.tsMs < ride.tsMs).length;
+  const clear = ETA_B * ahead / Math.sqrt(Math.max(wait.rate || 0, 0.1)) + 5;
+  return Math.max(5, clear, m - waited);
+}
+function etaText_(wait, ride) {
+  const m = etaLeft_(wait, ride);
   if (m == null) return 'about 10–15 min';
   const lo = Math.max(5, Math.round(m * 0.7 / 5) * 5 || 5), hi = Math.max(lo + 5, Math.round(m * 1.35 / 5) * 5);
   return `about ${lo}–${hi} min`;
@@ -825,12 +837,20 @@ function classify_(text, awaiting) {
   if (/^(no|nope|nah|n)[.!]*$/.test(t)) return { intent: 'no' };
   if (whereEta_(t) || /\b(how long|how much longer|eta|when (will|is|are|do)|still coming|on (the|their|his|her) way|wait time|coming soon|how many min|how close|how far|any updates?|still waiting|estimated? time|time estimate)/.test(t)) return { intent: 'eta' };
   const okish = /^(ok(ay)?|k+|kk|sounds good|alright|aight|bet|cool|perfect|great|got it|will do)[.!]*$/.test(t);
-  if (okish && awaiting) return { intent: 'yes' };
+  if (okish && awaiting) return { intent: 'yes', ok: true }; // (ok: not a real YES — see "ok after the wait time")
   // "Okay - I'm with Sam", "ok sounds good, my friend is coming too" when we asked for YES: a YES, with more to read.
   if (awaiting && /^(ok(ay)?|kk?|sounds good|alright|bet|cool|perfect|great|got it)\b/.test(t) && !/\?/.test(t)) return { intent: 'yes', extra: true };
   // "thanks", "thank you so much!", "ty!!", "appreciate it" — short only (a longer message after "thanks" is read by a person).
   if (okish || (/^(thanks?|thank (you|u)|ty|thx|tysm|appreciate (it|you))\b/.test(t) && t.length <= 30 && !/\?/.test(t)) || /^(👍|🙏|❤️|😊|🙂)+$/u.test(raw)) return { intent: 'thanks' };
   return { intent: 'other' };
+}
+
+// The kind of the last text we sent about this ride in the last `min` minutes (before `ms`), or ''.
+function lastOutKind_(tx, rideId, ms, min) {
+  const since = ms - (min || 15) * 60e3;
+  const o = (tx.out || []).filter(x => x.rideId === rideId && (x.at || 0) >= since && (x.at || 0) <= ms + 5e3 && x.st !== 'failed')
+    .sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  return o ? o.kind : '';
 }
 
 /** One incoming text: {id, from, text, ts}. Writes to the sheet for YES (Call Time) and CANCEL. */
@@ -999,6 +1019,14 @@ function handleInbound_(tx, m, rides, wait, sh) {
       if (c.extra) flag_(tx, 'Reply', ride.id, from10, inMsg.body, `${ride.first} (row ${ride.row}): ${inMsg.body}`);
       return;
     }
+    // "ok" right after we answered "how long?" (user, 2026-12-03): it's them saying ok to the wait, not to the YES we
+    // asked for. They're confirmed, but they don't get "you're confirmed" — that read as the same wait time again.
+    if (c.ok && !rec.adaAsk && lastOutKind_(tx, ride.id, ms) === 'eta') {
+      rec.note = 'Confirmed: said ok after the wait time';
+      logRow_({ dir: 'note', phone: from10, rideId: ride.id, row: ride.row, name: ride.first, note: 'Confirmed (ok after the wait time) — no text' });
+      maybePoll_(tx, ride, rec);
+      return;
+    }
     const groupLine = rec.groupJoinedLater || groupAskFor_(tx, rides, ride, rec, tpl); // 👥 others asked for the same pickup just now
     delete rec.groupJoinedLater;
     queue_(tx, ride, fill_(rec.adaAsk ? tpl.confirmedAda : tpl.confirmed, ride, etaText_(wait, ride)) + (groupLine ? ' ' + groupLine : ''), 'confirmed');
@@ -1036,7 +1064,11 @@ function handleInbound_(tx, m, rides, wait, sh) {
     return;
   }
   if (c.intent === 'no') { queue_(tx, ride, fill_(tpl.askCancel, ride), 'askCancel'); return; }
-  if (c.intent === 'eta') { queue_(tx, ride, fill_(tpl.eta, ride, etaText_(wait, ride)), 'eta'); return; }
+  if (c.intent === 'eta') {
+    // asked twice in a row ("how long?" "like how long tho"): one answer, the second goes to a person if it says more
+    if (lastOutKind_(tx, ride.id, ms, 3) === 'eta') { if (inMsg.body.length > 25) flag_(tx, 'Reply', ride.id, from10, inMsg.body, `${ride.first} (row ${ride.row}) asked again right after getting the wait time: ${inMsg.body}`); return; }
+    queue_(tx, ride, fill_(tpl.eta, ride, etaText_(wait, ride)), 'eta'); return;
+  }
   if (c.intent === 'thanks') return;
   flag_(tx, 'Reply', ride.id, from10, inMsg.body, `${ride.first} (row ${ride.row}): ${inMsg.body}`);
 }
