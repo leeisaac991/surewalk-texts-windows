@@ -316,6 +316,20 @@ function scanRides_(tx, rides, wait) {
         // logged so Metrics knows (a texted rider cancelled before replying isn't a "no reply")
         logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Cancelled in the sheet' + (r.reason ? ': ' + r.reason : '') });
       }
+      // Un-cancelled in the sheet (the black and the cancel reason taken off again — a mistake, or the rider still
+      // needs the ride): the ride is back. Before (2026-12-03) it stayed "Cancelled" here for the rest of the night.
+      // Back to Confirmed / Assigned / Texted as it was; never texted: it gets its confirmation now, like a new ride.
+      if (r.state === 'open' && !r.dupOf && (rec.state === 'cancelled' || (rec.state === 'skipped' && rec.note === 'Cancelled in the sheet'))) {
+        const texted = !!rec.textedAt;
+        rec.state = rec.saidYes ? 'confirmed' : r.driver ? 'assigned' : texted ? 'texted' : 'ready';
+        if (rec.state === 'confirmed' && !rec.confirmedAt) rec.confirmedAt = rec.lastInAt || now;
+        rec.note = rec.state === 'ready' ? 'Un-cancelled in the sheet — not texted yet' : 'Un-cancelled in the sheet';
+        logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Un-cancelled in the sheet' });
+        if (rec.state === 'ready' && auto && r.phone10 && !optOut.has(r.phone10) && !handled_(r, tx) && now - r.tsMs <= FRESH_MIN * 60e3) {
+          firstText_(tx, r, rec, wait);
+          if (rec.state !== 'ready') rec.note = 'Un-cancelled in the sheet';
+        }
+      }
       if (r.state === 'dup' && !['duplicate', 'cancelled'].includes(rec.state)) { rec.before = rec.state; rec.state = 'duplicate'; rec.note = 'Marked duplicate in the sheet'; }
       if (r.state === 'dup') rec.sawRed = true; // however it got red (sheet, panel, dashboard, or this app)
       // The red mark was taken off again: not a duplicate. Back to what it was (Confirmed if they said YES meanwhile);
@@ -328,7 +342,7 @@ function scanRides_(tx, rides, wait) {
         rec.note = rec.state === 'ready' ? 'Not a duplicate — not texted yet' : '';
         delete rec.sawRed; delete rec.before;
         logRow_({ dir: 'note', phone: r.phone10, rideId: r.id, row: r.row, name: r.first, note: 'Not a duplicate (red taken off in the sheet)' });
-        if (neverLooked && rec.state === 'ready' && auto && r.phone10 && !(optOut && optOut.has(r.phone10)) && !handled_(r) && now - r.tsMs <= FRESH_MIN * 60e3) {
+        if (neverLooked && rec.state === 'ready' && auto && r.phone10 && !(optOut && optOut.has(r.phone10)) && !handled_(r, tx) && now - r.tsMs <= FRESH_MIN * 60e3) {
           firstText_(tx, r, rec, wait);
           if (rec.state !== 'ready') rec.note = '';
         }
@@ -387,7 +401,7 @@ function scanRides_(tx, rides, wait) {
         }
       }
       // Not texted yet, but a dispatcher has since called or assigned it: it no longer needs a text.
-      if (rec.state === 'ready' && handled_(r)) Object.assign(rec, { state: 'skipped', note: handledNote_(r) });
+      if (rec.state === 'ready' && handled_(r, tx)) Object.assign(rec, { state: 'skipped', note: handledNote_(r) });
       return;
     }
     const n = tx.rides[r.id] = { row: r.row, first: r.first, phone10: r.phone10, state: 'ready', note: '', seenAt: now };
@@ -417,7 +431,7 @@ function scanRides_(tx, rides, wait) {
         flag_(tx, 'After 2:00 AM', r.id, r.phone10, `${r.pickup} → ${r.dropoff}`, `${r.first} (row ${r.row}) asked at ${r.time}, after closing, but it couldn't be cancelled automatically: ${e.message}`);
       }
     }
-    else if (handled_(r)) Object.assign(n, { state: 'skipped', note: handledNote_(r) }); // already called or assigned: no text needed
+    else if (handled_(r, tx)) Object.assign(n, { state: 'skipped', note: handledNote_(r) }); // already called or assigned: no text needed
     else if (!r.phone10) { Object.assign(n, { state: 'flagged', note: 'No valid phone number' }); flag_(tx, 'No phone', r.id, '', r.phone, `${r.first} (row ${r.row}): "${r.phone}" isn't a phone number`); }
     else if (optOut.has(r.phone10)) Object.assign(n, { state: 'optedout', note: 'Replied STOP before' });
     else if (prev && rel === 'same') {
@@ -483,7 +497,7 @@ function dropRecheck_(tx, r, rec, dec, wait, auto, optOut) {
     if (!held) { if (/^Unfamiliar drop-off/.test(rec.note || '')) rec.note = 'Drop-off marked valid'; return; }
     delete rec.invalid;
     Object.assign(rec, { state: 'ready', note: 'Drop-off marked valid — not texted yet' });
-    if (auto && r.phone10 && !(optOut && optOut.has(r.phone10)) && !handled_(r)) firstText_(tx, r, rec, wait); // the confirmation, now
+    if (auto && r.phone10 && !(optOut && optOut.has(r.phone10)) && !handled_(r, tx)) firstText_(tx, r, rec, wait); // the confirmation, now
     return;
   }
   rec.drop = st;
@@ -749,8 +763,14 @@ function beforeStart_(tsMs) {
   const d = new Date(tsMs), t = Number(Utilities.formatDate(d, CFG.TZ, 'H')) * 60 + Number(Utilities.formatDate(d, CFG.TZ, 'm'));
   return t >= 12 * 60 && t < RIDES_START_MIN;
 }
-// A dispatcher already has this rider: their name in Dispatch (B), a Call Time (C), or a crew (O/P).
-const handled_ = r => !!(r.dispatcher || r.call || r.driver);
+// A new ride is not auto-texted when a crew already has it (Driver, O), or a PERSON wrote its Call Time (C): Mark
+// called, or ＋ Ride's "already talked to them". A dispatcher's name in Dispatch (B) alone no longer stops the text,
+// and neither does a Call Time this texting code wrote itself (e.g. for the same row / phone before a dispatcher
+// fixed a typo in the phone or name, which gives the ride a new id) — 2026-12-03, user: rides "got dropped" when
+// dispatch touched them before texting did. Reminders still skip riders a dispatcher has taken (scanRides_).
+const ourCallTime_ = (tx, r) => !!r.call && Object.values((tx && tx.rides) || {}).some(x => x.callSet && x.callSet === r.call &&
+  (x.row === r.row || (!!r.phone10 && x.phone10 === r.phone10)));
+const handled_ = (r, tx) => !!r.driver || (!!r.call && !ourCallTime_(tx, r));
 // "Called by C. Chapa · Assigned to Rachel / Moses · Call Time 22:41" — why a ride isn't waiting for a text.
 function handledNote_(r) {
   const crew = [r.driver, r.nav].filter(Boolean).join(' / ');
