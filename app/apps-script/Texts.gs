@@ -1184,6 +1184,11 @@ function applyResults_(tx, results, sh) {
     // BlueFerry's "Send failed" is usually wrong — the text went out (checked on the phone, 2026-11-08). Counted as sent,
     // no flag, never resent. A real failure (e.g. phone not connected to the PC) is still flagged.
     if (o.st === 'failed' && /send failed/i.test(o.err)) { o.st = 'sent'; o.err = 'phone reported an error, but it usually still sends'; }
+    // Same for Bluetooth dropping while the text was handed to the iPhone (Windows bridge: "unknown" after it was
+    // written): the iPhone sends it anyway (user, 2026-12-03 — 2 of 6 texts, both delivered). Counted as sent so the
+    // ride doesn't sit on "Sending…" and nobody is told to check the phone; the no-reply reminder still follows up.
+    // A lease that ran out with no answer from the bridge at all stays "unknown".
+    if (o.st === 'unknown' && res.error !== BRIDGE_SILENT_) { o.st = 'sent'; o.err = 'Bluetooth dropped while sending, but the iPhone usually still sends'; }
     const msg = tx.msgs.find(x => x.outId === o.outId);
     if (msg) msg.st = o.st;
     const rec = tx.rides[o.rideId];
@@ -1202,10 +1207,11 @@ function applyResults_(tx, results, sh) {
   });
 }
 // Up to 3 queued texts, leased to the bridge; a lease that runs out with no result is "unknown" (never resent).
+const BRIDGE_SILENT_ = 'no result from the bridge';
 function takeOutbox_(tx) {
   const now = Date.now();
   tx.out.forEach(o => {
-    if (o.st === 'sending' && o.lease < now) applyResults_(tx, [{ outId: o.outId, status: 'unknown', error: 'no result from the bridge' }]);
+    if (o.st === 'sending' && o.lease < now) applyResults_(tx, [{ outId: o.outId, status: 'unknown', error: BRIDGE_SILENT_ }]);
   });
   if (!toggle_('TX_TEXTING')) return [];
   if ((tx.sendPauseUntil || 0) > now) return []; // the phone's send limit: wait, then carry on
